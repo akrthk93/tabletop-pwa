@@ -6,7 +6,8 @@
   --safe-b:env(safe-area-inset-bottom);--safe-t:env(safe-area-inset-top);
   font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
 }
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+html{color-scheme:dark;-webkit-text-size-adjust:100%}
 html,body{margin:0;background:var(--bg);background-image:radial-gradient(ellipse at 50% 0%,rgba(127,209,168,.07),transparent 60%),repeating-radial-gradient(circle at 30% 40%,rgba(255,255,255,.012) 0 1px,transparent 1px 3px);background-attachment:fixed;color:var(--text);font-size:16px;overscroll-behavior:none}
 body{padding-top:calc(52px + var(--safe-t));padding-bottom:calc(68px + var(--safe-b))}
 header{position:fixed;top:0;left:0;right:0;z-index:5;display:flex;align-items:center;gap:8px;
@@ -51,7 +52,7 @@ input,select,textarea{font:inherit;color:var(--text);background:var(--card2);bor
 textarea{min-height:70px;resize:vertical}
 label{display:block;font-size:13px;color:var(--dim);margin:10px 2px 4px}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
-.chip{padding:7px 12px;border-radius:99px;background:var(--card2);border:1px solid var(--line);font-size:14px;color:var(--text)}
+.chip{padding:7px 11px;border-radius:99px;background:var(--card2);border:1px solid var(--line);font-size:14px;color:var(--text)}
 .chip.on{background:rgba(242,184,75,.18);border-color:var(--acc);color:var(--acc)}
 .seg{display:flex;background:var(--card2);border-radius:10px;padding:3px;gap:3px}
 .seg button{flex:1;padding:7px;border-radius:8px;background:transparent;font-size:14px}
@@ -93,3 +94,11 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}
 .swatch{width:22px;height:22px;border-radius:50%;background:var(--pc);border:2px solid rgba(255,255,255,.25);display:inline-block;vertical-align:middle;margin-right:6px}
 .rules .lbl{font-family:var(--serif);font-style:italic;text-transform:none;letter-spacing:0;font-size:14px}
 select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--acc) 50%),linear-gradient(135deg,var(--acc) 50%,transparent 50%);background-position:calc(100% - 18px) 55%,calc(100% - 13px) 55%;background-size:5px 5px;background-repeat:no-repeat;padding-right:30px}
+
+details.more{margin-top:12px}
+details.more summary{color:var(--dim);font-size:14px;padding:6px 2px;list-style:none;cursor:pointer}
+details.more summary::before{content:"▸ ";color:var(--acc)}
+details.more[open] summary::before{content:"▾ "}
+.savebar{position:sticky;bottom:calc(68px + var(--safe-b));padding:12px 0 4px;margin-top:8px;background:linear-gradient(transparent,var(--bg) 30%);z-index:2}
+.savebar button{width:100%;padding:14px}
+#lrecent .chip{max-width:48%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

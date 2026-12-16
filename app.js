@@ -60,8 +60,10 @@ function setHeader(title, { back = false, actions = "" } = {}) {
   $("#title").textContent = title; $("#back").hidden = !back; $("#topact").innerHTML = actions;
 }
 $("#back").onclick = () => history.length > 1 ? history.back() : go("#/games");
+const scrollMem = {}; let lastHash = null;
 function render() {
-  const h = location.hash || "#/games";
+  if (lastHash) scrollMem[lastHash] = window.scrollY;
+  const h = location.hash || "#/games"; lastHash = h;
   const [path, qs] = h.slice(1).split("?");
   const parts = path.split("/").filter(Boolean);
   const q = Object.fromEntries(new URLSearchParams(qs || ""));
@@ -69,8 +71,8 @@ function render() {
   current = name;
   $$("#tabs a").forEach(a => a.classList.toggle("on", a.dataset.tab === name || (name === "game" && a.dataset.tab === "games") || (name === "pick" && a.dataset.tab === "games")));
   const fn = routes[name] || routes.games;
-  window.scrollTo(0, 0);
   fn(parts.slice(1), q);
+  window.scrollTo(0, name === "log" ? 0 : (scrollMem[h] || 0));
   wake(name === "table");
 }
 
@@ -87,6 +89,7 @@ routes.games = () => {
         <select id="gsort" style="width:auto">${[["az", "A–Z"], ["plays", "Most played"], ["recent", "Recent"], ["stale", "Not played lately"], ["weight", "Lightest"]].map(([k, l]) => `<option value="${k}" ${gq.sort === k ? "selected" : ""}>${l}</option>`).join("")}</select>
       </div>
     </div>
+    ${S.plays.length ? "" : `<div class="card"><b class="gname">Welcome to Tabletop</b><div class="small dim" style="margin:4px 0 10px">Bring in your play history from a backup file to get stats, last-played dates and head-to-head records.</div><button class="pri" data-go="#/more" style="width:100%">Import a backup</button></div>`}
     <div class="list" id="glist"></div>`;
   const draw = () => {
     const t = gq.text.toLowerCase();
@@ -126,13 +129,13 @@ routes.game = ([id]) => {
         <button id="totable">🧮 Start at table</button>
       </div>
     </div>
-    <div class="stats">
+    ${s.n ? `<div class="stats">
       <div class="stat"><b class="num">${s.n}</b><span class="small dim">play${s.n === 1 ? "" : "s"}</span></div>
       ${competitive.length ? `<div class="stat"><b class="num">${pct(competitive.filter(iWon).length, competitive.length)}</b><span class="small dim">vs others</span></div>` : ""}
       ${coop.length ? `<div class="stat"><b class="num">${coop.filter(coopWon).length}–${coop.length - coop.filter(coopWon).length}</b><span class="small dim">co-op W–L</span></div>` : ""}
       ${solo.length ? `<div class="stat"><b class="num">${solo.filter(iWon).length}–${solo.length - solo.filter(iWon).length}</b><span class="small dim">solo W–L</span></div>` : ""}
       <div class="stat"><b style="font-size:16px;line-height:30px">${s.last ? ago(s.last) : "never"}</b><span class="small dim">last played</span></div>
-    </div>
+    </div>` : ""}
     ${bestScores(ps)}
     <h2>Rules</h2>
     ${rulesCard(g, r)}
@@ -142,7 +145,7 @@ routes.game = ([id]) => {
     <div class="list">${ps.slice(0, 30).map(playItem).join("") || `<div class="empty">No plays yet.</div>`}</div>
     <p class="small dim" style="text-align:center"><a style="color:var(--dim)" href="https://boardgamegeek.com/boardgame/${g.id}" target="_blank" rel="noopener">Open on BoardGameGeek ↗</a></p>`;
   $("#hr").onchange = e => { S.houseRules[g.id] = e.target.value; save(); toast("Saved"); };
-  $("#totable").onclick = () => { newSession(g.id); go("#/table"); };
+  $("#totable").onclick = () => startTable(g.id);
 };
 const pct = (a, b) => b ? Math.round(100 * a / b) + "%" : "–";
 function bestScores(ps) {
@@ -218,12 +221,11 @@ routes.log = (_, q) => {
   const g = gameById(draft.gameId);
   const v = $("#view");
   v.innerHTML = `
-    <label>Game</label>
-    <select id="lg"><option value="">Choose a game…</option>${owned.map(x => `<option value="${x.id}" ${String(x.id) === String(draft.gameId) ? "selected" : ""}>${esc(x.name)}${x.status !== "owned" ? " (" + x.status + ")" : ""}</option>`).join("")}</select>
+    ${recentGames().length && !editing ? `<label>Game</label><div class="chips" id="lrecent">${recentGames().map(x => `<button class="chip ${String(x.id) === String(draft.gameId) ? "on" : ""}" data-rg="${x.id}">${esc(x.name.split(":")[0])}</button>`).join("")}</div><div style="height:8px"></div>` : `<label>Game</label>`}
+    <select id="lg"><option value="">${recentGames().length && !editing ? "Other game…" : "Choose a game…"}</option>${owned.map(x => `<option value="${x.id}" ${String(x.id) === String(draft.gameId) ? "selected" : ""}>${esc(x.name)}${x.status !== "owned" ? " (" + x.status + ")" : ""}</option>`).join("")}</select>
     <div class="row" style="gap:8px">
       <div class="grow"><label>Date</label><input id="ld" type="date" value="${draft.date}"></div>
       <div style="width:90px"><label>Minutes</label><input id="ll" type="number" inputmode="numeric" value="${draft.length || ""}" placeholder="${g ? g.maxT : ""}"></div>
-      <div style="width:70px"><label>Times</label><input id="lq" type="number" inputmode="numeric" min="1" value="${draft.qty || 1}"></div>
     </div>
     <label>Type</label>
     <div class="seg" id="lt"><button data-t="comp" class="${!draft.coop ? "on" : ""}">Competitive / solo</button><button data-t="coop" class="${draft.coop ? "on" : ""}">Co-op</button></div>
@@ -233,8 +235,11 @@ routes.log = (_, q) => {
     <div id="lcoop"></div>
     <label>Notes</label>
     <textarea id="ln" placeholder="Variant, scenario, characters, funny moments…">${esc(draft.notes)}</textarea>
-    <label>Location</label><input id="lloc" value="${esc(draft.location)}" placeholder="Home">
-    <div class="btnrow" style="margin-top:16px"><button class="pri" id="lsave">${editing ? "Save changes" : "Save play"}</button></div>
+    <details class="more" ${draft.qty > 1 || draft.location ? "open" : ""}><summary>More details</summary>
+      <div class="row" style="gap:8px"><div class="grow"><label>Location</label><input id="lloc" value="${esc(draft.location)}" placeholder="Home"></div>
+      <div style="width:96px"><label>Times played</label><input id="lq" type="number" inputmode="numeric" min="1" value="${draft.qty || 1}"></div></div>
+    </details>
+    <div class="savebar"><button class="pri" id="lsave">${editing ? "Save changes" : "Save play"}</button></div>
     ${editing ? `<div class="btnrow" style="margin-top:10px"><button class="danger" id="ldel">Delete play</button></div>` : ""}`;
   const drawPlayers = () => {
     $("#lplayers").innerHTML = draft.players.map((x, i) => `
@@ -259,7 +264,8 @@ routes.log = (_, q) => {
   };
   const drawAll = () => { $$("#lchips .chip[data-n]").forEach(c => c.classList.toggle("on", draft.players.some(x => x.name === c.dataset.n))); drawPlayers(); };
   drawPlayers();
-  $("#lg").onchange = e => { draft.gameId = e.target.value; const gg = gameById(draft.gameId); $("#ll").placeholder = gg ? gg.maxT : ""; };
+  $$("#lrecent .chip").forEach(c => c.onclick = () => { draft.gameId = c.dataset.rg; $("#lg").value = c.dataset.rg; $$("#lrecent .chip").forEach(x => x.classList.toggle("on", x === c)); const gg = gameById(draft.gameId); $("#ll").placeholder = gg ? gg.maxT : ""; });
+  $("#lg").onchange = e => { $$("#lrecent .chip").forEach(x => x.classList.toggle("on", x.dataset.rg === e.target.value)); draft.gameId = e.target.value; const gg = gameById(draft.gameId); $("#ll").placeholder = gg ? gg.maxT : ""; };
   $("#ld").onchange = e => draft.date = e.target.value;
   $("#ll").oninput = e => draft.length = parseInt(e.target.value) || 0;
   $("#lq").oninput = e => draft.qty = Math.max(1, parseInt(e.target.value) || 1);
@@ -280,12 +286,25 @@ routes.log = (_, q) => {
     const rec = { ...draft }; delete rec.fromTable;
     if (rec.id) { const i = S.plays.findIndex(x => x.id === rec.id); S.plays[i] = rec; }
     else { rec.id = uid(); rec.created = Date.now(); rec.source = "app"; S.plays.push(rec); if (draft.fromTable) S.session = null; }
-    save(); const gid = rec.gameId; draft = null; toast("Saved"); go("#/game/" + gid);
+    save(); const gid = rec.gameId; const wasEdit = editing; draft = null; toast("Saved"); if (wasEdit) history.back(); else go("#/game/" + gid);
   };
   const del = $("#ldel"); if (del) del.onclick = () => { if (!confirm("Delete this play? This can't be undone (unless you have a backup).")) return;
     S.plays = S.plays.filter(x => x.id !== draft.id); save(); draft = null; toast("Deleted"); history.back(); };
 };
 
+function recentGames() {
+  const seen = []; S.plays.slice().sort((a, b) => b.date.localeCompare(a.date)).forEach(p => { if (seen.length < 6 && !seen.includes(String(p.gameId)) && gameById(p.gameId)) seen.push(String(p.gameId)); });
+  return seen.map(gameById);
+}
+const sessionActive = () => S.session && (S.session.players.some(p => p.score !== 0) || S.session.round > 1);
+function startTable(gameId) {
+  if (sessionActive() && String(S.session.gameId) !== String(gameId)) {
+    const cur = gameById(S.session.gameId);
+    if (!confirm(`A game is in progress${cur ? " (" + cur.name + ")" : ""}. Clear its scores and start this one?`)) return go("#/table");
+  }
+  if (!(S.session && String(S.session.gameId) === String(gameId) && sessionActive())) newSession(gameId);
+  go("#/table");
+}
 // ---------- TABLE (live session tools) ----------
 function newSession(gameId) {
   const last = S.plays.slice().sort((a, b) => b.date.localeCompare(a.date))[0];
@@ -309,6 +328,7 @@ routes.table = () => {
     <div class="row" style="margin-bottom:8px"><div class="seg grow" id="tstep">${[1, 5, 10].map(n => `<button data-s="${n}" class="${s.step === n ? "on" : ""}">±${n}</button>`).join("")}</div>
       <button class="toggle ${s.lowWins ? "on" : ""}" id="tlow">Low wins</button></div>
     <div id="tplayers"></div>
+    <div class="tiny dim" style="margin:-2px 4px 8px">Tap a score to type it · screen stays on while this tab is open</div>
     <div class="btnrow"><button class="small ghost" id="tadd">＋ Player</button><button class="small ghost" id="tundo">↶ Undo</button><button class="small ghost" id="tzero">Zero all</button></div>
     <h2>Round</h2>
     <div class="card counter"><button class="pm" style="width:56px;height:56px;font-size:24px" id="rdn">−</button><div class="val num" id="rval">${s.round}</div><button class="pm pri" style="width:56px;height:56px;font-size:24px" id="rup">＋</button></div>
@@ -321,7 +341,7 @@ routes.table = () => {
     </div>
     <h2>Randomise</h2>
     <div class="card">
-      <div class="btnrow"><button id="rfirst">🎯 First player</button><button id="rorder">🔀 Turn order</button><button id="rteams">👥 2 teams</button></div>
+      <div class="btnrow"><button id="rfirst">🎯 First</button><button id="rorder">🔀 Order</button><button id="rteams">👥 Teams</button></div>
       <div id="rout" class="pick" hidden></div>
     </div>
     <div class="btnrow" style="margin-top:14px"><button class="good" id="tfinish">✓ Finish & log play</button></div>`;
@@ -371,10 +391,10 @@ routes.table = () => {
   const names = () => s.players.map(p => p.name);
   const show = html => { const o = $("#rout"); o.hidden = false; o.innerHTML = html; };
   const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-  $("#rfirst").onclick = () => { const n = names(); if (!n.length) return; show(`${esc(n[Math.floor(Math.random() * n.length)])} goes first`); };
-  $("#rorder").onclick = () => show(`<div class="small" style="font-weight:600">${shuffle(names()).map((n, i) => `${i + 1}. ${esc(n)}`).join("<br>")}</div>`);
+  $("#rfirst").onclick = () => { const n = names(); if (!n.length) return; { const w = n[Math.floor(Math.random() * n.length)]; show(`<span class="pn" style="--pc:${pc(w)}">${esc(w)}</span> goes first`); }; };
+  $("#rorder").onclick = () => show(`<div style="font-size:20px;line-height:1.5">${shuffle(names()).map((n, i) => `<span class="dim">${i + 1}.</span> <span class="pn" style="--pc:${pc(n)}">${esc(n)}</span>`).join("<br>")}</div>`);
   $("#rteams").onclick = () => { const a = shuffle(names()); const h = Math.ceil(a.length / 2);
-    show(`<div class="row small" style="align-items:flex-start;font-weight:600"><div class="grow">Team A<br>${a.slice(0, h).map(esc).join("<br>")}</div><div class="grow">Team B<br>${a.slice(h).map(esc).join("<br>")}</div></div>`); };
+    show(`<div class="row" style="align-items:flex-start;font-size:18px;line-height:1.5"><div class="grow"><span class="dim small">Team A</span><br>${a.slice(0, h).map(n => `<span class="pn" style="--pc:${pc(n)}">${esc(n)}</span>`).join("<br>")}</div><div class="grow"><span class="dim small">Team B</span><br>${a.slice(h).map(n => `<span class="pn" style="--pc:${pc(n)}">${esc(n)}</span>`).join("<br>")}</div></div>`); };
   $("#treset").onclick = () => { if (!confirm("Start a fresh table? Current scores will be cleared.")) return; const gid = s.gameId; S.session = null; newSession(gid); routes.table(); };
   $("#tfinish").onclick = () => {
     const sc = s.players.map(p => p.score); const any = sc.some(x => x !== 0);
@@ -408,7 +428,7 @@ routes.pick = () => {
   const v = $("#view");
   v.innerHTML = `
     <label>Players</label><div class="chips" id="pn">${[1, 2, 3, 4, 5, 6, 7, 8].map(n => `<button class="chip ${pk.n === n ? "on" : ""}" data-n="${n}">${n}${n === 8 ? "+" : ""}</button>`).join("")}</div>
-    <label>Time we have</label><div class="chips" id="pt">${[[0, "Any"], [20, "≤20m"], [30, "≤30m"], [45, "≤45m"], [60, "≤1h"], [90, "≤90m"]].map(([n, l]) => `<button class="chip ${pk.t === n ? "on" : ""}" data-t="${n}">${l}</button>`).join("")}</div>
+    <label>Time we have (max)</label><div class="chips" id="pt">${[[0, "Any"], [20, "20m"], [30, "30m"], [45, "45m"], [60, "1h"], [90, "90m"]].map(([n, l]) => `<button class="chip ${pk.t === n ? "on" : ""}" data-t="${n}">${l}</button>`).join("")}</div>
     <label>Mood</label><div class="chips" id="pw">${[["any", "Anything"], ["light", "Party / light"], ["mid", "Something to chew"], ["heavy", "Brain burner"]].map(([k, l]) => `<button class="chip ${pk.w === k ? "on" : ""}" data-w="${k}">${l}</button>`).join("")}</div>
     <div class="btnrow" style="margin-top:16px"><button class="pri" id="pgo">🎲 Pick one</button></div>
     <div id="pres"></div>
@@ -429,9 +449,10 @@ routes.pick = () => {
     const ws = ms.map(g => { const l = gameStats(g.id).last; return 1 + Math.min(l ? daysAgo(l) : 999, 999) / 60; });
     let r = Math.random() * ws.reduce((a, b) => a + b, 0), i = 0; while ((r -= ws[i]) > 0) i++;
     const g = ms[i];
+    $("#pgo").textContent = "🎲 Pick again";
     $("#pres").innerHTML = `<div class="card" style="margin-top:12px"><div class="pick">${esc(g.name)}</div>
       <div class="btnrow"><button data-go="#/game/${g.id}">Rules</button><button class="pri" id="pplay">Play it</button></div></div>`;
-    $("#pplay").onclick = () => { newSession(g.id); go("#/table"); };
+    $("#pplay").onclick = () => startTable(g.id);
   };
 };
 
