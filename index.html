@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tabletop">
+<meta name="theme-color" content="#0f1f1a">
+<title>Tabletop</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header id="top"><button id="back" class="iconbtn" hidden aria-label="Back">‹</button><h1 id="title">Tabletop</h1><div id="topact"></div></header>
+<main id="view"></main>
+<nav id="tabs">
+  <a href="#/games" data-tab="games"><span>🎲</span>Games</a>
+  <a href="#/table" data-tab="table"><span>🧮</span>Table</a>
+  <a href="#/log" data-tab="log" class="plus"><span>＋</span>Log</a>
+  <a href="#/plays" data-tab="plays"><span>📜</span>Plays</a>
+  <a href="#/stats" data-tab="stats"><span>📊</span>Stats</a>
+</nav>
+<div id="toast" hidden></div>
+<script src="rules.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
