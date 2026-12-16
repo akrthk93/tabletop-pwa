@@ -7,7 +7,8 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
 const uid = () => "p-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const fmtDate = d => { const [y, m, dd] = d.split("-").map(Number); return new Date(y, m - 1, dd).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }); };
+const DF = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" }); const MF = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+const fmtDate = d => { const [y, m, dd] = d.split("-").map(Number); return DF.format(new Date(y, m - 1, dd)); };
 const daysAgo = d => Math.floor((Date.now() - new Date(d + "T00:00:00").getTime()) / 864e5);
 const ago = d => { const n = daysAgo(d); return n <= 0 ? "today" : n === 1 ? "yesterday" : n < 60 ? n + "d ago" : n < 730 ? Math.round(n / 30) + "mo ago" : Math.round(n / 365) + "y ago"; };
 
@@ -15,7 +16,8 @@ const ago = d => { const n = daysAgo(d); return n <= 0 ? "today" : n === 1 ? "ye
 const blank = () => ({ playerColors: {}, plays: [], players: ["Karthik", "Aishu"], houseRules: {}, customGames: [], settings: { me: "Karthik", lastBackup: null, dirty: false }, session: null });
 let S;
 try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || "null") || {}); } catch { S = blank(); }
-const save = (dirty = true) => { if (dirty) S.settings.dirty = true; localStorage.setItem(KEY, JSON.stringify(S)); };
+let statCache = null;
+const save = (dirty = true) => { statCache = null; if (dirty) S.settings.dirty = true; localStorage.setItem(KEY, JSON.stringify(S)); };
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 let GAMES = [];
@@ -41,6 +43,12 @@ const isSolo = p => p.players.length <= 1 || p.players.filter(x => isHuman(x.nam
 function isHuman(name) { return S.players.includes(name); }
 function playsFor(id) { return S.plays.filter(p => String(p.gameId) === String(id)); }
 function gameStats(id) {
+  if (!statCache) { statCache = {};
+    S.plays.forEach(p => { const k = String(p.gameId); const c = statCache[k] = statCache[k] || { n: 0, last: null, wins: 0, games: 0 };
+      c.n += p.qty || 1; c.games++; if (iWon(p)) c.wins++; if (!c.last || p.date > c.last) c.last = p.date; }); }
+  return statCache[String(id)] || { n: 0, last: null, wins: 0, games: 0 };
+}
+function gameStatsSlow(id) {
   const ps = playsFor(id); const n = ps.reduce((a, p) => a + (p.qty || 1), 0);
   const last = ps.map(p => p.date).sort().pop() || null;
   const wins = ps.filter(iWon).length;
@@ -195,9 +203,11 @@ routes.plays = () => {
     const t = pq.toLowerCase();
     const ps = S.plays.filter(p => !t || ((gameById(p.gameId)?.name || p.gameName) + " " + p.players.map(x => x.name).join(" ") + " " + p.notes).toLowerCase().includes(t))
       .sort((a, b) => b.date.localeCompare(a.date) || (b.created || 0) - (a.created || 0));
-    let html = "", month = "";
-    ps.forEach(p => { const m = p.date.slice(0, 7); if (m !== month) { month = m; const [y, mm] = m.split("-"); html += `<h2>${new Date(+y, +mm - 1).toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h2>`; } html += playItem(p); });
-    $("#plist").innerHTML = `<div class="list">${html || `<div class="empty">No plays yet. Import your backup from ⚙︎, or log one with ＋.</div>`}</div>`;
+    let html = "", month = "", parts = [];
+    ps.forEach((p, i) => { if (i === 25) { parts.push(html); html = ""; } const m = p.date.slice(0, 7); if (m !== month) { month = m; const [y, mm] = m.split("-"); html += `<h2>${MF.format(new Date(+y, +mm - 1))}</h2>`; } html += playItem(p); });
+    parts.push(html);
+    $("#plist").innerHTML = `<div class="list" id="plistin">${parts[0] || `<div class="empty">No plays yet. Import your backup from ⚙︎, or log one with ＋.</div>`}</div>`;
+    if (parts[1]) { const tok = draw.tok = {}; setTimeout(() => { if (draw.tok === tok && $("#plistin")) $("#plistin").insertAdjacentHTML("beforeend", parts[1]); }, 30); }
   };
   draw();
   $("#ps").oninput = e => { pq = e.target.value; draw(); };
@@ -215,17 +225,17 @@ routes.log = (_, q) => {
     draft = { id: null, gameId: q.game || "", date: today(), qty: 1, length: 0, location: "", notes: "", coop: false,
       players: (last ? last.players.filter(x => isHuman(x.name)).map(x => x.name) : [me()]).map(n => ({ name: n, score: "", win: false, role: "" })) };
   }
-  const editing = !!draft.id;
+  const editing = !!draft.id; const RG = recentGames();
   setHeader(editing ? "Edit play" : "Log play", { back: true });
   const owned = allGames().slice().sort((a, b) => (a.status === "owned" ? 0 : 1) - (b.status === "owned" ? 0 : 1) || a.name.localeCompare(b.name));
   const g = gameById(draft.gameId);
   const v = $("#view");
   v.innerHTML = `
-    ${recentGames().length && !editing ? `<label>Game</label><div class="chips" id="lrecent">${recentGames().map(x => `<button class="chip ${String(x.id) === String(draft.gameId) ? "on" : ""}" data-rg="${x.id}">${esc(x.name.split(":")[0])}</button>`).join("")}</div><div style="height:8px"></div>` : `<label>Game</label>`}
-    <select id="lg"><option value="">${recentGames().length && !editing ? "Other game…" : "Choose a game…"}</option>${owned.map(x => `<option value="${x.id}" ${String(x.id) === String(draft.gameId) ? "selected" : ""}>${esc(x.name)}${x.status !== "owned" ? " (" + x.status + ")" : ""}</option>`).join("")}</select>
+    ${RG.length && !editing ? `<label>Game</label><div class="chips" id="lrecent">${RG.map(x => `<button class="chip ${String(x.id) === String(draft.gameId) ? "on" : ""}" data-rg="${x.id}">${esc(x.name.split(":")[0])}</button>`).join("")}</div><div style="height:8px"></div>` : `<label>Game</label>`}
+    <select id="lg"><option value="">${RG.length && !editing ? "Other game…" : "Choose a game…"}</option>${owned.map(x => `<option value="${x.id}" ${String(x.id) === String(draft.gameId) ? "selected" : ""}>${esc(x.name)}${x.status !== "owned" ? " (" + x.status + ")" : ""}</option>`).join("")}</select>
     <div class="row" style="gap:8px">
       <div class="grow"><label>Date</label><input id="ld" type="date" value="${draft.date}"></div>
-      <div style="width:90px"><label>Minutes</label><input id="ll" type="number" inputmode="numeric" value="${draft.length || ""}" placeholder="${g ? g.maxT : ""}"></div>
+      <div style="width:90px"><label>Minutes</label><input id="ll" type="number" inputmode="numeric" value="${draft.length || ""}" placeholder="${g ? g.maxT : "min"}"></div>
     </div>
     <label>Type</label>
     <div class="seg" id="lt"><button data-t="comp" class="${!draft.coop ? "on" : ""}">Competitive / solo</button><button data-t="coop" class="${draft.coop ? "on" : ""}">Co-op</button></div>
@@ -264,8 +274,8 @@ routes.log = (_, q) => {
   };
   const drawAll = () => { $$("#lchips .chip[data-n]").forEach(c => c.classList.toggle("on", draft.players.some(x => x.name === c.dataset.n))); drawPlayers(); };
   drawPlayers();
-  $$("#lrecent .chip").forEach(c => c.onclick = () => { draft.gameId = c.dataset.rg; $("#lg").value = c.dataset.rg; $$("#lrecent .chip").forEach(x => x.classList.toggle("on", x === c)); const gg = gameById(draft.gameId); $("#ll").placeholder = gg ? gg.maxT : ""; });
-  $("#lg").onchange = e => { $$("#lrecent .chip").forEach(x => x.classList.toggle("on", x.dataset.rg === e.target.value)); draft.gameId = e.target.value; const gg = gameById(draft.gameId); $("#ll").placeholder = gg ? gg.maxT : ""; };
+  $$("#lrecent .chip").forEach(c => c.onclick = () => { draft.gameId = c.dataset.rg; $("#lg").value = c.dataset.rg; $$("#lrecent .chip").forEach(x => x.classList.toggle("on", x === c)); const gg = gameById(draft.gameId); $("#ll").placeholder = gg ? gg.maxT : "min"; });
+  $("#lg").onchange = e => { $$("#lrecent .chip").forEach(x => x.classList.toggle("on", x.dataset.rg === e.target.value)); draft.gameId = e.target.value; const gg = gameById(draft.gameId); $("#ll").placeholder = gg ? gg.maxT : "min"; };
   $("#ld").onchange = e => draft.date = e.target.value;
   $("#ll").oninput = e => draft.length = parseInt(e.target.value) || 0;
   $("#lq").oninput = e => draft.qty = Math.max(1, parseInt(e.target.value) || 1);
